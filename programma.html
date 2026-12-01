@@ -39,9 +39,14 @@
     </div>
   </footer>
 
+  <!-- Papa Parse per leggere i CSV in modo affidabile -->
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
   <script>
+    const URL_CSV_SEDI = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRUwKxCRf7ReLEwFl2ZlUXSU-I6aoVa7ZyVUKRoa75GQgqOLTXz71fX1PmtcQW_m9CyyNeteVZga7Rp/pub?gid=1538573948&single=true&output=csv';
+    const URL_CSV_EVENTI = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRUwKxCRf7ReLEwFl2ZlUXSU-I6aoVa7ZyVUKRoa75GQgqOLTXz71fX1PmtcQW_m9CyyNeteVZga7Rp/pub?gid=1985607975&single=true&output=csv';
+
     function formattaData(dataIso) {
-      const [anno, mese, giorno] = dataIso.split('-').map(Number);
+      const [anno, mese, giorno] = dataIso.trim().split('-').map(Number);
       const data = new Date(anno, mese - 1, giorno);
       const testo = new Intl.DateTimeFormat('it-IT', {
         weekday: 'long',
@@ -51,36 +56,57 @@
       return testo.charAt(0).toUpperCase() + testo.slice(1);
     }
 
+    function parseCsv(testoCsv) {
+      const risultato = Papa.parse(testoCsv, {
+        header: true,
+        skipEmptyLines: true
+      });
+
+      if (!risultato.meta || !Array.isArray(risultato.meta.fields) || risultato.meta.fields.length < 2) {
+        throw new Error('Formato CSV non valido');
+      }
+
+      return risultato.data;
+    }
+
     async function caricaProgramma() {
       const messaggioStato = document.getElementById('stato-programma');
       const griglia = document.getElementById('griglia-eventi');
 
       try {
         const [rispostaEventi, rispostaSedi] = await Promise.all([
-          fetch('dati/eventi.json'),
-          fetch('dati/sedi.json')
+          fetch(URL_CSV_EVENTI),
+          fetch(URL_CSV_SEDI)
         ]);
 
         if (!rispostaEventi.ok || !rispostaSedi.ok) {
-          throw new Error('Errore nel caricamento dei file JSON');
+          throw new Error('Errore nel caricamento dei dati CSV');
         }
 
-        const eventi = await rispostaEventi.json();
-        const sedi = await rispostaSedi.json();
+        const [testoEventi, testoSedi] = await Promise.all([
+          rispostaEventi.text(),
+          rispostaSedi.text()
+        ]);
+
+        const eventi = parseCsv(testoEventi);
+        const sedi = parseCsv(testoSedi);
 
         if (!Array.isArray(eventi) || eventi.length === 0) {
           messaggioStato.textContent = 'Nessun evento in programma al momento.';
           return;
         }
 
-        // Mappa id -> nome sede per un recupero immediato
-        const mappaSedi = new Map(sedi.map((sede) => [sede.id, sede.nome]));
+        const mappaSedi = new Map(
+          sedi
+            .filter((sede) => sede.id && sede.nome)
+            .map((sede) => [String(sede.id).trim(), sede.nome.trim()])
+        );
 
-        // Rimuove il messaggio di caricamento prima di inserire le schede
         messaggioStato.remove();
 
         eventi.forEach((evento) => {
-          const nomeSede = mappaSedi.get(evento.sede_id) || 'Sede da definire';
+          const idSede = evento.sede_id ? String(evento.sede_id).trim() : '';
+          const nomeSede = mappaSedi.get(idSede) || 'Sede da definire';
           const dataFormattata = formattaData(evento.data);
 
           const articolo = document.createElement('article');
@@ -117,7 +143,7 @@
         });
       } catch (errore) {
         console.error(errore);
-        messaggioStato.textContent = 'Impossibile caricare il programma. Verifica che i file dati siano disponibili.';
+        messaggioStato.textContent = 'Impossibile caricare il programma. Verifica che i dati siano disponibili.';
       }
     }
 
